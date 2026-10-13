@@ -1,0 +1,33 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run example-input-1.txt",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src",
+            "args": ["${workspaceFolder}/example-input-1.txt"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Run with input file...",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "src",
+            "args": ["${input:inputFile}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "inputFile",
+            "type": "promptString",
+            "description": "Path to the input file",
+            "default": "example-input-1.txt"
+        }
+    ]
+}
