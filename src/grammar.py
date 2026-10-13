@@ -4,8 +4,7 @@ from lark import Lark, Token, Transformer, UnexpectedInput
 from lark.exceptions import VisitError
 from lark.tree import ParseTree
 
-from models.edge import Edge
-from models.node import Node
+from models import Edge, Node
 
 # Identifiers are "any string", so NAME, NUMBER and LABEL overlap. That works
 # because the LALR contextual lexer only tries the terminals the parser expects
