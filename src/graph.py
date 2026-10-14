@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from functools import cached_property
 from pathlib import Path
 
-from models import Continuity, Edge, Node, OrientationStrength
+from .models import Continuity, Edge, Node, OrientationStrength
 
 from .grammar import PLACEHOLDER
 
@@ -47,7 +47,8 @@ class Graph:
 
     @cached_property
     def is_weighted(self) -> bool: # ohodnocený
-        return any(edge.weight is not None for edge in self.edges)
+        return any(x.weight is not None for x in (*self.nodes.values(), *self.edges))
+
     
     @cached_property 
     def is_directed(self) -> bool: # orientovaný

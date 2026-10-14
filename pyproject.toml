@@ -10,11 +10,18 @@ requires-python = ">=3.9"
 dependencies = [
     "lark>=1.3.1",
     "pathlib>=1.0.1",
+    "pytest-cov>=7.1.0",
 ]
 
-[project.scripts]
-enc-tg-project-1 = "enc_tg_project_1:main"
+[tool.uv]
+# An application run with `python -m src`, not an installable package.
+package = false
 
-[build-system]
-requires = ["uv_build>=0.12.21,<0.13.0"]
-build-backend = "uv_build"
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,7 +1,7 @@
 
 import sys
 
-from utils.arg_parser import parse_arguments
+from .utils.arg_parser import parse_arguments
 
 from .grammar import parse
 from .graph import Graph
