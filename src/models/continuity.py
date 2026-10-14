@@ -22,10 +22,16 @@ class Continuity:
                 "Domain Error: An unoriented graph cannot have a strong/weak orientation assigned."
             )
         
-        # Rule 2: Oriented graphs *must* specify strong or weak
-        if self.is_oriented and self.orientation_strength is None:
+        # Rule 2: Continuous oriented graphs *must* specify strong or weak
+        if self.is_oriented and self.is_continuous and self.orientation_strength is None:
             raise ValueError(
-                "Domain Error: An oriented graph must specify its orientation_strength (STRONG or WEAK)."
+                "Domain Error: A continuous oriented graph must specify its orientation_strength (STRONG or WEAK)."
+            )
+
+        # Rule 3: Discontinuous graphs cannot have an orientation strength
+        if not self.is_continuous and self.orientation_strength is not None:
+            raise ValueError(
+                "Domain Error: A discontinuous graph cannot have a strong/weak orientation assigned."
             )
             
     @classmethod
@@ -33,5 +39,5 @@ class Continuity:
         return cls(is_continuous=is_continuous, is_oriented=False, orientation_strength=None)
 
     @classmethod
-    def create_oriented(cls, is_continuous: bool, strength: OrientationStrength) -> Continuity:
+    def create_oriented(cls, is_continuous: bool, strength: OrientationStrength | None = None) -> Continuity:
         return cls(is_continuous=is_continuous, is_oriented=True, orientation_strength=strength)
