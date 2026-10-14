@@ -15,6 +15,20 @@ from .grammar import PLACEHOLDER
 # Mermaid entity codes. "#" must come first, the other codes contain it.
 _ESCAPES = {"#": "#35;", '"': "#quot;", "<": "#lt;", ">": "#gt;", "`": "#96;"}
 
+# Graph properties in the order of the assignment: (attribute, English name, Czech name).
+_PROPERTIES = [
+    ("is_weighted", "weighted", "ohodnocený"),
+    ("is_directed", "directed", "orientovaný"),
+    ("is_continuous", "continuous", "souvislý"),
+    ("is_plain", "plain", "prostý"),
+    ("is_simple", "simple", "jednoduchý"),
+    ("is_plannar", "planar", "rovinný"),
+    ("is_finite", "finite", "konečný"),
+    ("is_complete", "complete", "úplný"),
+    ("is_regular", "regular", "regulární"),
+    ("is_bipartite", "bipartite", "bipartitní"),
+]
+
 
 class Graph:
     nodes: dict[str, Node]
@@ -137,9 +151,24 @@ class Graph:
                         return False  # odd cycle
         return True
 
+    def properties(self) -> list[tuple[str, str, str]]:
+        """(English name, Czech name, value) of every graph property, in the order of the assignment."""
+        return [(en, cz, self._describe(getattr(self, attr))) for attr, en, cz in _PROPERTIES]
+
+    def report(self) -> str:
+        """The properties as aligned console lines."""
+        rows = [(f"{en} ({cz})", value) for en, cz, value in self.properties()]
+        width = max(len(label) for label, _ in rows)
+        return "\n".join(f"{label:<{width}}  {value}" for label, value in rows) + "\n"
+
     def output(self, path: Path, name: str):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.to_mermaid(str(name)), encoding="utf-8")
+        path.write_text(self.to_mermaid(str(name)) + "\n" + self.to_markdown_table(), encoding="utf-8")
+
+    def to_markdown_table(self) -> str:
+        lines = ["| Property | Vlastnost | Value |", "| --- | --- | --- |"]
+        lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties()]
+        return "\n".join(lines) + "\n"
 
     def to_mermaid(self, title: str) -> str:
         # Node names are arbitrary strings, so they get safe generated ids
@@ -307,6 +336,16 @@ class Graph:
         for char, code in _ESCAPES.items():
             text = text.replace(char, code)
         return text
+
+    @staticmethod
+    def _describe(value: bool | Continuity) -> str:
+        """'yes' / 'no', continuity of a directed graph also says how strongly: 'yes (strong)'."""
+        if isinstance(value, Continuity):
+            text = Graph._describe(value.is_continuous)
+            if value.orientation_strength is not None:
+                text += f" ({value.orientation_strength.value})"
+            return text
+        return "yes" if value else "no"
 
     @staticmethod
     def _caption(name: str | None, weight) -> str:

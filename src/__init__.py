@@ -14,6 +14,7 @@ def main() -> None:
         sys.exit(1)  # parse() already printed the error
 
     graph = Graph(tree)
+    print(graph.report(), end="")
     if args.mermaid is not None:
         graph.output(args.mermaid, args.input)
     
