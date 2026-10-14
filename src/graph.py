@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from functools import cached_property
+from itertools import combinations
 from pathlib import Path
 
 from .models import Continuity, Edge, Node, OrientationStrength
@@ -19,16 +21,6 @@ class Graph:
     slots: list[str | None]
     edges: list[Edge]
     
-
-    is_plain: bool # prostý
-    is_simple: bool # jednoduchý
-    is_plannar: bool # rovinný
-    is_finite: bool # konečný
-    is_complete: bool # úplný
-    is_regular: bool # regulární
-    is_bipartite: bool # bipartitní
-    
-
     def __init__(self, statements: Iterable[Edge | Node]) -> None:
         self.nodes = {}
         self.slots = []
@@ -71,21 +63,79 @@ class Graph:
         # Strong: start reaches every node and every node reaches start.
         strong = self._reaches_all(start, lambda n: n.out_edges) and self._reaches_all(start, lambda n: n.in_edges)
         return Continuity.create_oriented(True, OrientationStrength.STRONG if strong else OrientationStrength.WEAK)
+    
+    @cached_property
+    def is_plain(self) -> bool: # prostý
+        seen = set()
+        for edge in self.edges:
+            # An undirected edge goes both ways, so it clashes with any edge between the same two nodes.
+            transitions = {(edge.source, edge.target)}
+            if not edge.directed:
+                transitions.add((edge.target, edge.source))
+            if transitions & seen:
+                return False
+            seen |= transitions
+        return True
+    
+    @cached_property
+    def is_simple(self) -> bool: # jednoduchý
+        return self.is_plain and all(edge.source != edge.target for edge in self.edges)
 
-    def _reaches_all(self, start: str, edges_of: Callable[[Node], list[Edge]]) -> bool:
-        """DFS from start, following edges_of(node). True if every node is visited."""
-        seen = {start}
-        stack = [start]
-        while stack:
-            name = stack.pop()
-            for edge in edges_of(self.nodes[name]):
-                # The edge's other end: works for out_edges, in_edges and undirected edges alike.
-                other = edge.target if edge.source == name else edge.source
-                if other not in seen:
-                    seen.add(other)
-                    stack.append(other)
-        return len(seen) == len(self.nodes)
-
+    @cached_property
+    def is_plannar(self) -> bool: # rovinný
+        # Kuratowski: planar iff it contains no subdivision of K5 or K3,3.
+        # Direction, loops and parallel edges don't affect planarity, so check the simple undirected skeleton.
+        adj = self._skeleton()
+        self._reduce(adj)
+        return not any(self._has_kuratowski(component) for component in self._components(adj))
+    
+    @cached_property
+    def is_finite(self)->bool: # konečný
+        return True # Sinec we always have finite nodes and edges in file :D
+        # maybe if we added infinite input via console 
+    
+    @cached_property
+    def is_complete(self) -> bool: # úplný
+        for name, node in self.nodes.items():
+            # Other ends of the node's outgoing edges; loops are not neighbours.
+            neighbours = {edge.target if edge.source == name else edge.source for edge in node.out_edges}
+            neighbours.discard(name)
+            # One missing neighbour is evidence of incompleteness.
+            if len(neighbours) != len(self.nodes) - 1:
+                return False
+        return True
+    
+    @cached_property
+    def is_regular(self) -> bool: # regulární
+        # Every node has the same out-degree and the same in-degree. Undirected edges are in both
+        # lists, so for an undirected graph this is simply "every node has the same degree".
+        # A loop is in each list of its node twice when undirected, so it counts 2 towards the degree.
+        return len({(len(node.out_edges), len(node.in_edges)) for node in self.nodes.values()}) <= 1
+    
+    
+    @cached_property
+    def is_bipartite(self) -> bool:  # bipartitní
+        # A loop joins a node to itself, so its two ends can never get different colours.
+        if any(edge.source == edge.target for edge in self.edges):
+            return False
+        # Direction and parallel edges don't matter, so 2-colour the simple undirected skeleton.
+        adj = self._skeleton()
+        colour: dict[str, bool] = {}
+        # Start from every uncoloured node so disconnected graphs are covered too.
+        for start in adj:
+            if start in colour:
+                continue
+            colour[start] = False
+            stack = [start]
+            while stack:
+                v = stack.pop()
+                for u in adj[v]:
+                    if u not in colour:
+                        colour[u] = not colour[v]
+                        stack.append(u)
+                    elif colour[u] == colour[v]:
+                        return False  # odd cycle
+        return True
 
     def output(self, path: Path, name: str):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +157,140 @@ class Graph:
             lines.append(f"{ids[edge.source]} {arrow} {ids[edge.target]}")
         lines.append("```")
         return "\n".join(lines) + "\n"
+
+    def _skeleton(self) -> dict[str, set[str]]:
+        """Undirected adjacency map without loops and parallel edges (a fresh copy each call)."""
+        adj: dict[str, set[str]] = {name: set() for name in self.nodes}
+        for edge in self.edges:
+            if edge.source != edge.target:
+                adj[edge.source].add(edge.target)
+                adj[edge.target].add(edge.source)
+        return adj
+
+    def _reaches_all(self, start: str, edges_of: Callable[[Node], list[Edge]]) -> bool:
+        """DFS from start, following edges_of(node). True if every node is visited."""
+        seen = {start}
+        stack = [start]
+        while stack:
+            name = stack.pop()
+            for edge in edges_of(self.nodes[name]):
+                # The edge's other end: works for out_edges, in_edges and undirected edges alike.
+                other = edge.target if edge.source == name else edge.source
+                if other not in seen:
+                    seen.add(other)
+                    stack.append(other)
+        return len(seen) == len(self.nodes)
+
+    @staticmethod
+    def _reduce(adj: dict[str, set[str]]) -> None:
+        """Drop nodes of degree <= 1 and smooth out nodes of degree 2, in place.
+
+        Kuratowski subgraphs only branch at nodes of degree >= 3, so neither step changes planarity.
+        """
+        queue = list(adj)
+        while queue:
+            v = queue.pop()
+            if v not in adj or len(adj[v]) > 2:
+                continue
+            neighbours = adj.pop(v)
+            for u in neighbours:
+                adj[u].discard(v)
+                queue.append(u)
+            if len(neighbours) == 2:
+                # Replace the path u - v - w with the edge u - w (a no-op if it already exists).
+                u, w = neighbours
+                adj[u].add(w)
+                adj[w].add(u)
+
+    @staticmethod
+    def _components(adj: dict[str, set[str]]) -> list[dict[str, set[str]]]:
+        """Split an undirected adjacency map into its connected components."""
+        components = []
+        seen: set[str] = set()
+        for start in adj:
+            if start in seen:
+                continue
+            seen.add(start)
+            stack, members = [start], {start}
+            while stack:
+                for other in adj[stack.pop()]:
+                    if other not in seen:
+                        seen.add(other)
+                        members.add(other)
+                        stack.append(other)
+            components.append({v: adj[v] for v in members})
+        return components
+
+    @staticmethod
+    def _has_kuratowski(adj: dict[str, set[str]]) -> bool:
+        """True if the simple connected graph contains a subdivision of K5 or K3,3."""
+        n = len(adj)
+        if n < 5:
+            return False
+        # Euler's formula: a planar simple graph has at most 3n - 6 edges.
+        if sum(map(len, adj.values())) // 2 > 3 * n - 6:
+            return True
+
+        # K5: five branch nodes of degree >= 4, every pair joined by a path.
+        candidates = [v for v in adj if len(adj[v]) >= 4]
+        for branch in combinations(candidates, 5):
+            if Graph._joins(adj, branch, combinations(branch, 2)):
+                return True
+
+        # K3,3: six branch nodes split into two sides, every cross pair joined by a path.
+        for branch in combinations(adj, 6):
+            first, rest = branch[0], branch[1:]
+            for pair in combinations(rest, 2):
+                side_a = (first, *pair)
+                side_b = [v for v in rest if v not in pair]
+                if Graph._joins(adj, branch, [(a, b) for a in side_a for b in side_b]):
+                    return True
+        return False
+
+    @staticmethod
+    def _joins(adj: dict[str, set[str]], branch: Iterable[str], pairs: Iterable[tuple[str, str]]) -> bool:
+        """True if every pair can be joined by a path avoiding the other branch nodes, no two paths sharing a node."""
+        # A direct edge is always the best path: it has no inner node and no other path can use it.
+        return Graph._route(adj, [(a, b) for a, b in pairs if b not in adj[a]], set(branch))
+
+    @staticmethod
+    def _route(adj: dict[str, set[str]], pairs: list[tuple[str, str]], used: set[str]) -> bool:
+        """Backtracking: join every pair with a path, no two paths sharing an inner node.
+
+        used holds the branch nodes and the inner nodes of the paths routed so far.
+        """
+        if not pairs:
+            return True
+        # Each path leaving a branch node needs its own free neighbour, give up once one runs short.
+        needed = Counter(v for pair in pairs for v in pair)
+        if any(sum(u not in used for u in adj[v]) < count for v, count in needed.items()):
+            return False
+        (a, b), rest = pairs[0], pairs[1:]
+        # The generator keeps the current path's inner nodes in used while the rest is routed.
+        return any(Graph._route(adj, rest, used) for _ in Graph._paths(adj, [a], b, used))
+
+    @staticmethod
+    def _paths(adj: dict[str, set[str]], path: list[str], target: str, used: set[str]) -> Iterator[None]:
+        """Yield once per chordless extension of path to target whose new inner nodes are not in used.
+
+        A path with a chord can be shortcut to one with fewer inner nodes, which is never worse,
+        so only chordless paths are tried. While a path is yielded its inner nodes are in used.
+        """
+        current = path[-1]
+        if target in adj[current]:
+            # Going anywhere else would leave current - target as a chord.
+            yield
+            return
+        for other in adj[current]:
+            if other in used or any(other in adj[p] for p in path[:-1]):
+                continue
+            used.add(other)
+            path.append(other)
+            yield from Graph._paths(adj, path, target, used)
+            path.pop()
+            used.discard(other)
+
+
 
     def _link(self, edge: Edge) -> None:
         """Register the edge on its endpoints (the grammar guarantees they are declared)."""
