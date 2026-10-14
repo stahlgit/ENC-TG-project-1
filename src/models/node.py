@@ -9,3 +9,6 @@ from .base_model import BaseModel
 class Node(BaseModel):
 
     name: str
+
+    def __str__(self) -> str:
+        return self.name

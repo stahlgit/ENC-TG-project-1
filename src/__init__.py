@@ -1,14 +1,19 @@
-import argparse
-from pathlib import Path
+
+import sys
+
+from utils.arg_parser import parse_arguments
 
 from .grammar import parse
+from .graph import Graph
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Check syntax of an input file")
-    ap.add_argument("input", type=Path, help="path to the input file")
-    args = ap.parse_args()
-
+    args = parse_arguments()
     tree = parse(args.input)
-    if tree is not None:
-        print("Syntax OK")
+    if tree is None:
+        sys.exit(1)  # parse() already printed the error
+
+    graph = Graph(tree)
+    if args.mermaid is not None:
+        graph.output(args.mermaid, args.input)
+    
