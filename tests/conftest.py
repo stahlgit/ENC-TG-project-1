@@ -4,8 +4,8 @@ from collections.abc import Callable
 
 import pytest
 
-from src.grammar import parse
-from src.graph import Graph
+from src.core.grammar import parse
+from src.core.graph import Graph
 from src.models import Edge, Node
 
 

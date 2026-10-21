@@ -8,7 +8,7 @@ from itertools import combinations
 from pathlib import Path
 
 from .grammar import PLACEHOLDER
-from ..models import Continuity, Edge, Node, OrientationStrength
+from ..models import INF, Continuity, Edge, Matrix, Node, OrientationStrength
 
 # Characters that would break or alter a quoted Mermaid label, mapped to
 # Mermaid entity codes. "#" must come first, the other codes contain it.
@@ -40,6 +40,14 @@ _CHARACTERISTICS = [
     ("out_degree", "δ⁺", "výstupní stupeň"),
     ("in_degree", "δ⁻", "vstupní stupeň"),
     ("degree", "δ", "stupeň"),
+]
+
+# Matrices in the order of the lecture: (English name, Czech name). Graph.<name>_matrix() builds each one.
+MATRICES = [
+    ("adjacency", "matice sousednosti"),
+    ("incidence", "matice incidence"),
+    ("length", "matice délek"),
+    ("reachability", "matice dosažitelnosti"),
 ]
 
 
@@ -182,6 +190,60 @@ class Graph:
             names.append(name)
         return names
 
+    # Matrices. Rows and columns are labelled: nodes in declaration order, edges by edge_names.
+
+    def adjacency_matrix(self) -> Matrix: # matice sousednosti
+        """A[i][j] = number of edges from i to j. An undirected edge goes both ways, a loop counts once."""
+        matrix = Matrix.filled(self.nodes, self.nodes)
+        for edge in self.edges:
+            matrix[edge.source, edge.target] += 1
+            if not edge.directed and edge.source != edge.target:
+                matrix[edge.target, edge.source] += 1
+        return matrix
+
+    def incidence_matrix(self) -> Matrix: # matice incidence
+        """I[u][h]: a directed edge has 1 at its start and -1 at its end, an undirected one 1 at both ends.
+
+        Both ends are added, so a directed loop gets 0 and an undirected loop 2.
+        """
+        matrix = Matrix.filled(self.nodes, self.edge_names)
+        for name, edge in zip(self.edge_names, self.edges):
+            matrix[edge.source, name] += 1
+            matrix[edge.target, name] += -1 if edge.directed else 1
+        return matrix
+
+    def length_matrix(self) -> Matrix: # matice délek
+        """D[i][j] = weight of the edge from i to j, ∞ when there is none (the diagonal too, unless there is a loop).
+
+        Of parallel edges the shortest counts. An edge without a weight has length 1.
+        """
+        matrix = Matrix.filled(self.nodes, self.nodes, INF)
+        for edge in self.edges:
+            length = 1 if edge.weight is None else edge.weight
+            pairs = [(edge.source, edge.target)]
+            if not edge.directed:
+                pairs.append((edge.target, edge.source))
+            for a, b in pairs:
+                matrix[a, b] = min(matrix[a, b], length)
+        return matrix
+
+    def reachability_matrix(self) -> Matrix: # matice dosažitelnosti
+        """R[i][j] = 1 when a walk leads from i to j, else 0: the non-zero entries of A⁰ + A¹ + … + Aⁿ⁻¹.
+
+        A⁰ is the identity, so every node reaches itself.
+        """
+        a = self.adjacency_matrix()
+        power = total = a ** 0
+        for _ in range(len(self.nodes) - 1):
+            power = power @ a
+            total = total + power
+        total.data = [[int(v > 0) for v in row] for row in total.data]
+        return total
+
+    def matrix(self, name: str) -> Matrix:
+        """The matrix by its English name from MATRICES, e.g. "adjacency"."""
+        return getattr(self, f"{name}_matrix")()
+
     def formal_notation(self) -> str:
         """G = (U, H, ρ): the nodes, the edges and the incidence mapping, plus the weights w when weighted."""
         lines = [
@@ -234,12 +296,16 @@ class Graph:
 
     def output(self, path: Path, name: str):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.to_mermaid(str(name)) + "\n" + self.to_markdown_table(), encoding="utf-8")
+        path.write_text(self.to_mermaid(str(name)) + "\n" + self.to_markdown_table() + self.to_markdown_matrices(),
+                        encoding="utf-8")
 
     def to_markdown_table(self) -> str:
         lines = ["| Property | Vlastnost | Value |", "| --- | --- | --- |"]
         lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties()]
         return "\n".join(lines) + "\n"
+
+    def to_markdown_matrices(self) -> str:
+        return "".join(f"\n### {en} ({cz})\n\n{self.matrix(en).to_markdown()}" for en, cz in MATRICES)
 
     def to_mermaid(self, title: str) -> str:
         # Node names are arbitrary strings, so they get safe generated ids

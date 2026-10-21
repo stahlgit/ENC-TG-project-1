@@ -1,8 +1,10 @@
 
 import sys
 
-from .grammar import parse
-from .graph import Graph
+from .core.grammar import parse
+from .core.graph import MATRICES, Graph
+from .models import STATS
+from .models.matrix import fmt
 from .utils.arg_parser import parse_arguments
 
 
@@ -22,6 +24,32 @@ def main() -> None:
     for name in args.nodes:
         print()
         print(graph.node_report(name), end="")
+    if args.matrix is not None:
+        print()
+        print_matrix(graph, args)
     if args.mermaid is not None:
         graph.output(args.mermaid, args.input)
-    
+
+
+def print_matrix(graph: Graph, args) -> None:
+    """The --matrix part of the output: the (powered) matrix, or its selected rows and columns."""
+    matrix = graph.matrix(args.matrix)
+    title = f"{args.matrix} matrix ({dict(MATRICES)[args.matrix]})"
+    if args.power is not None:
+        if matrix.rows != matrix.cols:
+            sys.exit(f"error: the {args.matrix} matrix is not square, it has no powers")
+        matrix = matrix ** args.power
+        title += f", power {args.power}"
+    for flag, wanted, labels in (("row", args.rows, matrix.rows), ("col", args.cols, matrix.cols)):
+        unknown = [label for label in wanted if label not in labels]
+        if unknown:
+            sys.exit(f"error: unknown {flag} {', '.join(unknown)}")
+
+    print(title)
+    print(matrix.sub(args.rows or matrix.rows, args.cols or matrix.cols), end="")
+    if args.stat:
+        stat = STATS[args.stat]
+        for label in args.rows:
+            print(f"{args.stat}(row {label}) = {fmt(stat(matrix.row(label)))}")
+        for label in args.cols:
+            print(f"{args.stat}(col {label}) = {fmt(stat(matrix.col(label)))}")

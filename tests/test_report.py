@@ -36,3 +36,4 @@ def test_output_has_diagram_and_table(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert text.startswith("```mermaid")
     assert "| bipartite | bipartitní | yes |" in text
+    assert "### adjacency (matice sousednosti)" in text
