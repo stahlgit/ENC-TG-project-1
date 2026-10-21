@@ -28,6 +28,12 @@ class Node(BaseModel):
         return self.successors | self.predecessors
 
     @cached_property
+    def incident_edges(self) -> list[Edge]:
+        # Undirected edges are in both lists, so take them only once. A loop stays in twice,
+        # once per end.
+        return self.out_edges + [e for e in self.in_edges if e.directed]
+
+    @cached_property
     def out_degree(self) -> int:
         return len(self.out_edges)
 
@@ -37,8 +43,7 @@ class Node(BaseModel):
 
     @cached_property
     def degree(self) -> int:
-        # Undirected edges are in both lists, so count them only once.
-        return len(self.out_edges) + sum(e.directed for e in self.in_edges)
+        return len(self.incident_edges)
 
     def __str__(self) -> str:
         return self.name

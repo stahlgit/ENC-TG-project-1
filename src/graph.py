@@ -28,6 +28,20 @@ _PROPERTIES = [
     ("is_bipartite", "bipartite", "bipartitní"),
 ]
 
+# Node characteristics in the order of the lecture: (Node attribute, symbol, Czech name).
+# An undirected graph only gets the rows without ⁺/⁻, the directed ones would just repeat them.
+_CHARACTERISTICS = [
+    ("successors", "U⁺", "výstupní okolí (následníci)"),
+    ("predecessors", "U⁻", "vstupní okolí (předchůdci)"),
+    ("neighbours", "U", "okolí (sousedé)"),
+    ("out_edges", "H⁺", "výstupní hrany"),
+    ("in_edges", "H⁻", "vstupní hrany"),
+    ("incident_edges", "H", "incidentní hrany"),
+    ("out_degree", "δ⁺", "výstupní stupeň"),
+    ("in_degree", "δ⁻", "vstupní stupeň"),
+    ("degree", "δ", "stupeň"),
+]
+
 
 class Graph:
     nodes: dict[str, Node]
@@ -193,6 +207,30 @@ class Graph:
         rows = [(f"{en} ({cz})", value) for en, cz, value in self.properties()]
         width = max(len(label) for label, _ in rows)
         return "\n".join(f"{label:<{width}}  {value}" for label, value in rows) + "\n"
+
+    def characteristics(self, name: str) -> list[tuple[str, str]]:
+        """('U⁺(A) = {B, D}', Czech name) of every characteristic of the node, in the order of the lecture."""
+        node = self.nodes[name]
+        rows = []
+        for attr, symbol, cz in _CHARACTERISTICS:
+            if not self.is_directed and symbol[-1] in "⁺⁻":
+                continue
+            value = getattr(node, attr)
+            if isinstance(value, set):
+                # Sets are unordered, list the nodes in declaration order.
+                value = self._set(n for n in self.nodes if n in value)
+            elif isinstance(value, list):
+                # Edges in file order, each once. Compared by identity, parallel edges are equal.
+                ids = {id(edge) for edge in value}
+                value = self._set(n for edge, n in zip(self.edges, self.edge_names) if id(edge) in ids)
+            rows.append((f"{symbol}({name}) = {value}", cz))
+        return rows
+
+    def node_report(self, name: str) -> str:
+        """The characteristics of the node as aligned console lines."""
+        rows = self.characteristics(name)
+        width = max(len(formula) for formula, _ in rows)
+        return "\n".join(f"{formula:<{width}}  {cz}" for formula, cz in rows) + "\n"
 
     def output(self, path: Path, name: str):
         path.parent.mkdir(parents=True, exist_ok=True)
