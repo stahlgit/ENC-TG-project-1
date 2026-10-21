@@ -7,9 +7,8 @@ from functools import cached_property
 from itertools import combinations
 from pathlib import Path
 
-from .models import Continuity, Edge, Node, OrientationStrength
-
 from .grammar import PLACEHOLDER
+from .models import Continuity, Edge, Node, OrientationStrength
 
 # Characters that would break or alter a quoted Mermaid label, mapped to
 # Mermaid entity codes. "#" must come first, the other codes contain it.
@@ -150,6 +149,40 @@ class Graph:
                     elif colour[u] == colour[v]:
                         return False  # odd cycle
         return True
+
+    @cached_property
+    def edge_names(self) -> list[str]:
+        """Name of every edge, in the order of self.edges: its label, or h{position} when it has none.
+
+        A generated name skips numbers whose name a label already uses, so it never clashes with a label.
+        """
+        taken = {edge.label for edge in self.edges if edge.label is not None}
+        names = []
+        for position, edge in enumerate(self.edges, start=1):
+            name = edge.label
+            if name is None:
+                while f"h{position}" in taken:
+                    position += 1
+                name = f"h{position}"
+                taken.add(name)
+            names.append(name)
+        return names
+
+    def formal_notation(self) -> str:
+        """G = (U, H, ρ): the nodes, the edges and the incidence mapping, plus the weights w when weighted."""
+        lines = [
+            "G = (U, H, ρ, w)" if self.is_weighted else "G = (U, H, ρ)",
+            f"U = {self._set(self.nodes)}",
+            f"H = {self._set(self.edge_names)}",
+        ]
+        # A directed edge maps to an ordered pair (start, end), an undirected one to an unordered pair.
+        for name, edge in zip(self.edge_names, self.edges):
+            pair = f"({edge.source}, {edge.target})" if edge.directed else f"[{edge.source}, {edge.target}]"
+            lines.append(f"ρ({name}) = {pair}")
+        for name, element in (*self.nodes.items(), *zip(self.edge_names, self.edges)):
+            if element.weight is not None:
+                lines.append(f"w({name}) = {element.weight}")
+        return "\n".join(lines) + "\n"
 
     def properties(self) -> list[tuple[str, str, str]]:
         """(English name, Czech name, value) of every graph property, in the order of the assignment."""
@@ -346,6 +379,12 @@ class Graph:
                 text += f" ({value.orientation_strength.value})"
             return text
         return "yes" if value else "no"
+
+    @staticmethod
+    def _set(names: Iterable[str]) -> str:
+        """'{A, B}', or '∅' when there are no names."""
+        text = ", ".join(names)
+        return f"{{{text}}}" if text else "∅"
 
     @staticmethod
     def _caption(name: str | None, weight) -> str:
