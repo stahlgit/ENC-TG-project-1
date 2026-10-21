@@ -57,6 +57,7 @@ class Graph:
     nodes: dict[str, Node]
     slots: list[str | None]
     edges: list[Edge]
+    root: str | None
     
     def __init__(self, statements: Iterable[Edge | Node]) -> None:
         self.nodes = {}
@@ -71,6 +72,11 @@ class Graph:
             else:
                 self.nodes[s.name] = s
                 self.slots.append(s.name)
+        # A placeholder makes the input a binary tree, the root is its first node.
+        self.root = None
+        if None in self.slots:
+            self.root = self.slots[0]
+            self._build_tree()
 
     #Graph attributes
 
@@ -532,6 +538,20 @@ class Graph:
             used.discard(other)
 
 
+
+    def _build_tree(self) -> None:
+        """Binary tree input: the nodes are in heap order, the children of slot i are slots 2i + 1 and 2i + 2.
+
+        Every parent gets an undirected edge to each child, left child first. None marks an empty slot.
+        """
+        for i, parent in enumerate(self.slots):
+            if parent is None:
+                continue
+            for child in self.slots[2 * i + 1:2 * i + 3]:
+                if child is not None:
+                    edge = Edge(source=parent, target=child, directed=False, raw_weight=None, label=None)
+                    self.edges.append(edge)
+                    self._link(edge)
 
     def _link(self, edge: Edge) -> None:
         """Register the edge on its endpoints (the grammar guarantees they are declared)."""

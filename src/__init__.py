@@ -19,8 +19,11 @@ def main() -> None:
     if unknown:
         sys.exit(f"error: unknown node {', '.join(unknown)}")
 
+    # A binary tree starts at its root unless --start says otherwise.
+    start = args.start if args.start is not None else graph.root
+
     print(graph.formal_notation())
-    print(graph.report(args.start), end="")
+    print(graph.report(start), end="")
     if graph.is_directed:
         print()
         print("symmetrization (symetrizace)")
@@ -32,7 +35,7 @@ def main() -> None:
         print()
         print_matrix(graph, args)
     if args.mermaid is not None:
-        graph.output(args.mermaid, args.input, args.start)
+        graph.output(args.mermaid, args.input, start)
 
 
 def print_matrix(graph: Graph, args) -> None:

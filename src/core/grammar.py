@@ -41,9 +41,13 @@ class ModelTransformer(Transformer):
     def __init__(self):
         super().__init__()
         self.declared = set()
+        # Name of every node statement, placeholders too, for the binary-tree checks in start().
+        self.slots: list[Token] = []
+        self.first_edge: Token | None = None
 
     def node(self, items) -> Node:
         name, weight = items
+        self.slots.append(name)
         if str(name) != PLACEHOLDER:
             if name in self.declared:
                 raise SemanticError(f"node '{name}' is already declared", name)
@@ -52,6 +56,8 @@ class ModelTransformer(Transformer):
 
     def edge(self, items) -> Edge:
         a, op, b, weight, label = items
+        if self.first_edge is None:
+            self.first_edge = a
         for endpoint in (a, b):
             if str(endpoint) == PLACEHOLDER:
                 raise SemanticError(f"placeholder '{PLACEHOLDER}' cannot be used in an edge", endpoint)
@@ -67,6 +73,14 @@ class ModelTransformer(Transformer):
         )
 
     def start(self, items):
+        # A placeholder makes the input a binary tree, Graph builds its edges from the node order.
+        if PLACEHOLDER in self.slots:
+            if self.first_edge is not None:
+                raise SemanticError(f"a binary tree (a file with '{PLACEHOLDER}') can't have edges, "
+                                    "they come from the node order", self.first_edge)
+            for i, name in enumerate(self.slots[1:], start=1):
+                if name != PLACEHOLDER and self.slots[(i - 1) // 2] == PLACEHOLDER:
+                    raise SemanticError(f"node '{name}' has no parent, its parent's place is '{PLACEHOLDER}'", name)
         return items  # list[Node | Edge]
 
 def parse(path: Path):
