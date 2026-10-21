@@ -8,7 +8,7 @@ from itertools import combinations
 from pathlib import Path
 
 from .grammar import PLACEHOLDER
-from .models import Continuity, Edge, Node, OrientationStrength
+from ..models import Continuity, Edge, Node, OrientationStrength
 
 # Characters that would break or alter a quoted Mermaid label, mapped to
 # Mermaid entity codes. "#" must come first, the other codes contain it.
