@@ -15,12 +15,16 @@ def main() -> None:
         sys.exit(1)  # parse() already printed the error
 
     graph = Graph(tree)
-    unknown = [name for name in args.nodes if name not in graph.nodes]
+    unknown = [name for name in [*args.nodes, args.start] if name is not None and name not in graph.nodes]
     if unknown:
         sys.exit(f"error: unknown node {', '.join(unknown)}")
 
     print(graph.formal_notation())
-    print(graph.report(), end="")
+    print(graph.report(args.start), end="")
+    if graph.is_directed:
+        print()
+        print("symmetrization (symetrizace)")
+        print(graph.symmetrization().formal_notation("sym(G)"), end="")
     for name in args.nodes:
         print()
         print(graph.node_report(name), end="")
@@ -28,7 +32,7 @@ def main() -> None:
         print()
         print_matrix(graph, args)
     if args.mermaid is not None:
-        graph.output(args.mermaid, args.input)
+        graph.output(args.mermaid, args.input, args.start)
 
 
 def print_matrix(graph: Graph, args) -> None:

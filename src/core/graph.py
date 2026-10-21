@@ -18,14 +18,16 @@ _ESCAPES = {"#": "#35;", '"': "#quot;", "<": "#lt;", ">": "#gt;", "`": "#96;"}
 _PROPERTIES = [
     ("is_weighted", "weighted", "ohodnocený"),
     ("is_directed", "directed", "orientovaný"),
+    ("is_mixed", "mixed", "smíšený"),
     ("is_continuous", "continuous", "souvislý"),
     ("is_plain", "plain", "prostý"),
     ("is_simple", "simple", "jednoduchý"),
-    ("is_plannar", "planar", "rovinný"),
+    ("is_planar", "planar", "rovinný"),
     ("is_finite", "finite", "konečný"),
     ("is_complete", "complete", "úplný"),
     ("is_regular", "regular", "regulární"),
     ("is_bipartite", "bipartite", "bipartitní"),
+    ("is_discrete", "discrete", "diskrétní"),
 ]
 
 # Node characteristics in the order of the lecture: (Node attribute, symbol, Czech name).
@@ -82,6 +84,10 @@ class Graph:
         return any(edge.directed for edge in self.edges)
 
     @cached_property
+    def is_mixed(self) -> bool: # smíšený
+        return self.is_directed and not all(edge.directed for edge in self.edges)
+
+    @cached_property
     def is_continuous(self) -> Continuity: # souvislý
         # An empty graph has no pair of nodes to disconnect, so it counts as continuous.
         if not self.nodes:
@@ -101,23 +107,14 @@ class Graph:
     
     @cached_property
     def is_plain(self) -> bool: # prostý
-        seen = set()
-        for edge in self.edges:
-            # An undirected edge goes both ways, so it clashes with any edge between the same two nodes.
-            transitions = {(edge.source, edge.target)}
-            if not edge.directed:
-                transitions.add((edge.target, edge.source))
-            if transitions & seen:
-                return False
-            seen |= transitions
-        return True
+        return not self.parallel_edges
     
     @cached_property
     def is_simple(self) -> bool: # jednoduchý
-        return self.is_plain and all(edge.source != edge.target for edge in self.edges)
+        return self.is_plain and not self.loops
 
     @cached_property
-    def is_plannar(self) -> bool: # rovinný
+    def is_planar(self) -> bool: # rovinný
         # Kuratowski: planar iff it contains no subdivision of K5 or K3,3.
         # Direction, loops and parallel edges don't affect planarity, so check the simple undirected skeleton.
         adj = self._skeleton()
@@ -171,6 +168,64 @@ class Graph:
                     elif colour[u] == colour[v]:
                         return False  # odd cycle
         return True
+
+    @cached_property
+    def is_discrete(self) -> bool: # diskrétní
+        return not self.edges
+
+    # Node and edge lists, by name: nodes in declaration order, edges in file order.
+
+    @cached_property
+    def isolated_nodes(self) -> list[str]: # izolované uzly
+        return [name for name, node in self.nodes.items() if node.degree == 0]
+
+    @cached_property
+    def loops(self) -> list[str]: # smyčky
+        return [name for name, edge in zip(self.edge_names, self.edges) if edge.source == edge.target]
+
+    @cached_property
+    def parallel_edges(self) -> list[list[str]]: # násobné hrany
+        """Groups of edges between the same two nodes, each edge in its group parallel to another one.
+
+        Same direction is parallel, opposite directions are not. An undirected edge goes both ways,
+        so it is parallel to any edge between the same two nodes.
+        """
+        groups: dict[frozenset[str], list[tuple[str, Edge]]] = {}
+        for name, edge in zip(self.edge_names, self.edges):
+            groups.setdefault(frozenset((edge.source, edge.target)), []).append((name, edge))
+        result = []
+        for group in groups.values():
+            names = [name for name, edge in group
+                     if any(other is not edge and self._transitions(edge) & self._transitions(other)
+                            for _, other in group)]
+            if names:
+                result.append(names)
+        return result
+
+    def end_nodes(self, start: str) -> list[str]: # koncové uzly
+        """Dead ends when walking from the chosen start node: the nodes reachable from start
+        with no successor, or with a single neighbour, so the only way on is back.
+
+        A directed sink and an undirected leaf are both end nodes. The start node never is.
+        """
+        reachable = self._reachable(start, lambda n: n.out_edges)
+        return [name for name, node in self.nodes.items()
+                if name in reachable and name != start and (not node.successors or len(node.neighbours) == 1)]
+
+    def symmetrization(self) -> Graph: # symetrizace
+        """sym(G): the same nodes and edges, every edge undirected. Loops and parallel edges stay,
+        and every edge keeps its name and weight."""
+        nodes = []
+        for name, original in self.nodes.items():
+            node = Node(name=name, raw_weight=None)
+            node.weight = original.weight
+            nodes.append(node)
+        edges = []
+        for name, original in zip(self.edge_names, self.edges):
+            edge = Edge(source=original.source, target=original.target, directed=False, label=name, raw_weight=None)
+            edge.weight = original.weight
+            edges.append(edge)
+        return Graph([*nodes, *edges])
 
     @cached_property
     def edge_names(self) -> list[str]:
@@ -244,10 +299,10 @@ class Graph:
         """The matrix by its English name from MATRICES, e.g. "adjacency"."""
         return getattr(self, f"{name}_matrix")()
 
-    def formal_notation(self) -> str:
+    def formal_notation(self, name: str = "G") -> str:
         """G = (U, H, ρ): the nodes, the edges and the incidence mapping, plus the weights w when weighted."""
         lines = [
-            "G = (U, H, ρ, w)" if self.is_weighted else "G = (U, H, ρ)",
+            f"{name} = (U, H, ρ, w)" if self.is_weighted else f"{name} = (U, H, ρ)",
             f"U = {self._set(self.nodes)}",
             f"H = {self._set(self.edge_names)}",
         ]
@@ -264,9 +319,23 @@ class Graph:
         """(English name, Czech name, value) of every graph property, in the order of the assignment."""
         return [(en, cz, self._describe(getattr(self, attr))) for attr, en, cz in _PROPERTIES]
 
-    def report(self) -> str:
-        """The properties as aligned console lines."""
-        rows = [(f"{en} ({cz})", value) for en, cz, value in self.properties()]
+    def lists(self, start: str | None = None) -> list[tuple[str, str, str]]:
+        """(English name, Czech name, value) of the node and edge lists. Start and end nodes only when start is chosen."""
+        rows = [
+            ("isolated nodes", "izolované uzly", self._set(self.isolated_nodes)),
+            ("loops", "smyčky", self._set(self.loops)),
+            ("parallel edges", "násobné hrany", ", ".join(map(self._set, self.parallel_edges)) or "∅"),
+        ]
+        if start is not None:
+            rows += [
+                ("start node", "počáteční uzel", start),
+                ("end nodes", "koncové uzly", self._set(self.end_nodes(start))),
+            ]
+        return rows
+
+    def report(self, start: str | None = None) -> str:
+        """The properties and the lists as aligned console lines."""
+        rows = [(f"{en} ({cz})", value) for en, cz, value in self.properties() + self.lists(start)]
         width = max(len(label) for label, _ in rows)
         return "\n".join(f"{label:<{width}}  {value}" for label, value in rows) + "\n"
 
@@ -294,14 +363,16 @@ class Graph:
         width = max(len(formula) for formula, _ in rows)
         return "\n".join(f"{formula:<{width}}  {cz}" for formula, cz in rows) + "\n"
 
-    def output(self, path: Path, name: str):
+    def output(self, path: Path, name: str, start: str | None = None):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.to_mermaid(str(name)) + "\n" + self.to_markdown_table() + self.to_markdown_matrices(),
-                        encoding="utf-8")
+        text = self.to_mermaid(str(name)) + "\n" + self.to_markdown_table(start)
+        if self.is_directed:
+            text += f"\n### symmetrization (symetrizace)\n\n```\n{self.symmetrization().formal_notation('sym(G)')}```\n"
+        path.write_text(text + self.to_markdown_matrices(), encoding="utf-8")
 
-    def to_markdown_table(self) -> str:
+    def to_markdown_table(self, start: str | None = None) -> str:
         lines = ["| Property | Vlastnost | Value |", "| --- | --- | --- |"]
-        lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties()]
+        lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties() + self.lists(start)]
         return "\n".join(lines) + "\n"
 
     def to_markdown_matrices(self) -> str:
@@ -334,7 +405,11 @@ class Graph:
         return adj
 
     def _reaches_all(self, start: str, edges_of: Callable[[Node], list[Edge]]) -> bool:
-        """DFS from start, following edges_of(node). True if every node is visited."""
+        """True if every node is reachable from start, following edges_of(node)."""
+        return len(self._reachable(start, edges_of)) == len(self.nodes)
+
+    def _reachable(self, start: str, edges_of: Callable[[Node], list[Edge]]) -> set[str]:
+        """DFS from start, following edges_of(node). The visited nodes, start included."""
         seen = {start}
         stack = [start]
         while stack:
@@ -345,7 +420,7 @@ class Graph:
                 if other not in seen:
                     seen.add(other)
                     stack.append(other)
-        return len(seen) == len(self.nodes)
+        return seen
 
     @staticmethod
     def _reduce(adj: dict[str, set[str]]) -> None:
@@ -467,6 +542,14 @@ class Graph:
             target.out_edges.append(edge)
             source.in_edges.append(edge)
 
+
+    @staticmethod
+    def _transitions(edge: Edge) -> set[tuple[str, str]]:
+        """The (from, to) pairs the edge allows: one when directed, both ways when undirected."""
+        transitions = {(edge.source, edge.target)}
+        if not edge.directed:
+            transitions.add((edge.target, edge.source))
+        return transitions
 
     @staticmethod
     def _escape(text: str) -> str:

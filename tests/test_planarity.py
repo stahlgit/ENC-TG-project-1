@@ -44,21 +44,21 @@ CUBE = ["A-B", "B-C", "C-D", "D-A", "E-F", "F-G", "G-H", "H-E", "A-E", "B-F", "C
     ],
 )
 def test_planarity(nodes, edges, expected):
-    assert make_graph(nodes, *edges).is_plannar is expected
+    assert make_graph(nodes, *edges).is_planar is expected
 
 
 def test_subdivided_k33_is_not_planar():
     # Every K3,3 edge A-D gets an inner node, X sits on A-D, Y on B-E, Z on C-F.
     edges = [e for e in bipartite("ABC", "DEF") if e not in ("A-D", "B-E", "C-F")]
     edges += ["A-X", "X-D", "B-Y", "Y-E", "C-Z", "Z-F"]
-    assert make_graph("ABCDEFXYZ", *edges).is_plannar is False
+    assert make_graph("ABCDEFXYZ", *edges).is_planar is False
 
 
 def test_direction_loops_and_parallel_edges_are_ignored():
     edges = [*complete("ABCDE", ">"), "A>A", "A<B"]
-    assert make_graph("ABCDE", *edges).is_plannar is False
-    assert make_graph("ABCD", *complete("ABCD", ">"), "A>A", "A-B").is_plannar is True
+    assert make_graph("ABCDE", *edges).is_planar is False
+    assert make_graph("ABCD", *complete("ABCD", ">"), "A>A", "A-B").is_planar is True
 
 
 def test_k5_in_one_component_is_enough():
-    assert make_graph("ABCDEXYZ", *complete("ABCDE"), "X-Y", "Y-Z").is_plannar is False
+    assert make_graph("ABCDEXYZ", *complete("ABCDE"), "X-Y", "Y-Z").is_planar is False

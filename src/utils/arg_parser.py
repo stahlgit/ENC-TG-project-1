@@ -11,6 +11,8 @@ def parse_arguments() -> argparse.Namespace:
     ap.add_argument("mermaid", type=Path, nargs="?", default=None, help="path to the mermaid output file (optional)")
     ap.add_argument("--node", action="append", default=[], dest="nodes", metavar="NAME",
                     help="print the characteristics of this node (repeatable)")
+    ap.add_argument("--start", metavar="NAME",
+                    help="start node (počáteční uzel): also prints the end nodes (koncové uzly) reachable from it")
     ap.add_argument("--matrix", choices=[en for en, _ in MATRICES], help="print this matrix")
     ap.add_argument("--power", type=int, metavar="K", help="raise the matrix to the K-th power first")
     ap.add_argument("--row", action="append", default=[], dest="rows", metavar="LABEL",
