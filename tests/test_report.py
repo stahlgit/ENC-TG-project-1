@@ -43,6 +43,10 @@ def test_output_has_diagram_and_table(tmp_path):
     assert "| bipartite | bipartitní | yes |" in text
     assert "| loops | smyčky | ∅ |" in text
     assert "### adjacency (matice sousednosti)" in text
+    assert "### adjacency, power 2 (matice sousednosti, mocnina 2)\n\n| | A | B |\n| --- | --- | --- |\n| A | 1 | 0 |" in text
+    assert "### adjacency, power 3 " in text
+    # No edge weights, so no length matrix.
+    assert "matice délek" not in text
     assert "symetrizace" not in text
 
 

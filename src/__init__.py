@@ -2,7 +2,7 @@
 import sys
 
 from .core.grammar import parse
-from .core.graph import MATRICES, Graph
+from .core.graph import MATRICES, POWERS, Graph
 from .models import STATS
 from .models.matrix import fmt
 from .utils.arg_parser import parse_arguments
@@ -34,14 +34,21 @@ def main() -> None:
     if args.matrix is not None:
         print()
         print_matrix(graph, args)
-    if args.mermaid is not None:
-        graph.output(args.mermaid, args.input, start)
+    # The markdown always has A² and A³, --matrix adjacency --power K adds Aᴷ.
+    powers = set(POWERS)
+    if args.matrix == "adjacency" and args.power is not None:
+        powers.add(args.power)
+    graph.output(args.mermaid, args.input, start, sorted(powers))
 
 
 def print_matrix(graph: Graph, args) -> None:
     """The --matrix part of the output: the (powered) matrix, or its selected rows and columns."""
+    if not graph.has_matrix(args.matrix):
+        sys.exit(f"error: the {args.matrix} matrix needs a graph with edge weights")
     matrix = graph.matrix(args.matrix)
     title = f"{args.matrix} matrix ({dict(MATRICES)[args.matrix]})"
+    if (args.power is not None or args.stat) and not matrix.is_numeric:
+        sys.exit(f"error: the {args.matrix} matrix doesn't hold numbers, --power and --stat need numbers")
     if args.power is not None:
         if matrix.rows != matrix.cols:
             sys.exit(f"error: the {args.matrix} matrix is not square, it has no powers")

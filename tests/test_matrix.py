@@ -131,7 +131,8 @@ def test_adjacency_powers_count_walks():
         ("AB", ["A>B"], [[1], [-1]]),
         ("AB", ["A<B"], [[-1], [1]]),
         ("AB", ["A-B"], [[1], [1]]),
-        ("A", ["A>A"], [[0]]),
+        # A loop gets 2, directed or not.
+        ("A", ["A>A"], [[2]]),
         ("A", ["A-A"], [[2]]),
         ("ABC", ["A>B", "B-C", "A>B"], [[1, 0, 1], [-1, 1, -1], [0, 1, 0]]),
         # No edges: a column-less matrix.
@@ -155,23 +156,122 @@ def test_incidence_columns_use_edge_labels(graph_from_text):
 def test_length_matrix(graph_from_text):
     graph = graph_from_text("u A; u B; u C; h A > B 3; h B - C 2.5; h C > A -1;")
     assert graph.length_matrix().data == [
-        [INF, 3, INF],
-        [INF, INF, Decimal("2.5")],
-        [-1, Decimal("2.5"), INF],
+        [0, 3, INF],
+        [INF, 0, Decimal("2.5")],
+        [-1, Decimal("2.5"), 0],
     ]
 
 
 def test_length_matrix_takes_the_shortest_parallel_edge(graph_from_text):
     graph = graph_from_text("u A; u B; h A > B 5; h A - B 2; h A > B 3;")
-    assert graph.length_matrix().data == [[INF, 2], [2, INF]]
+    assert graph.length_matrix().data == [[0, 2], [2, 0]]
 
 
-def test_length_matrix_loop_is_on_the_diagonal(graph_from_text):
-    assert graph_from_text("u A; h A > A 4;").length_matrix().data == [[4]]
+def test_length_matrix_diagonal_is_zero_even_with_a_loop(graph_from_text):
+    assert graph_from_text("u A; u B; h A > A 4; h A > B 1;").length_matrix().data == [[0, 1], [INF, 0]]
 
 
-def test_unweighted_edge_has_length_one():
-    assert make_graph("AB", "A>B").length_matrix().data == [[INF, 1], [INF, INF]]
+def test_length_matrix_unweighted_edge_has_length_one(graph_from_text):
+    assert graph_from_text("u A; u B; u C; h A > B 2; h B > C;").length_matrix().data == [
+        [0, 2, INF],
+        [INF, 0, 1],
+        [INF, INF, 0],
+    ]
+
+
+def test_length_matrix_needs_edge_weights(graph_from_text):
+    # Node weights alone aren't enough.
+    graph = graph_from_text("u A 1; u B; h A > B;")
+    assert not graph.has_matrix("length")
+    with pytest.raises(ValueError):
+        graph.length_matrix()
+
+
+# Signed matrix
+
+@pytest.mark.parametrize(
+    ("nodes", "edges", "expected"),
+    [
+        # Undirected: 1 when adjacent, parallel edges and loops too.
+        ("ABC", ["A-B", "A-B", "C-C"], [[0, 1, 0], [1, 0, 0], [0, 0, 1]]),
+        # Directed: + in the row of the start, - in the row of the end.
+        ("ABC", ["A>B", "B>C"], [[0, "+", 0], ["-", 0, "+"], [0, "-", 0]]),
+        # Edges both ways, a loop, and an undirected edge in a mixed graph.
+        ("AB", ["A>B", "B>A"], [[0, "±"], ["±", 0]]),
+        ("AB", ["A>B", "A>A"], [["±", "+"], ["-", 0]]),
+        ("ABC", ["A>B", "B-C"], [[0, "+", 0], ["-", 0, "±"], [0, "±", 0]]),
+    ],
+)
+def test_signed_matrix(nodes, edges, expected):
+    assert make_graph(nodes, *edges).signed_matrix().data == expected
+
+
+# Table of incident edges
+
+def test_incident_edges_table(graph_from_text):
+    graph = graph_from_text("u A; u B; u C; h A > B :a; h C > A :b; h B - C :c; h A > A :d;")
+    m = graph.incident_edges_matrix()
+    assert m.cols == ["IN", "OUT", "incidence"]
+    assert m.data == [
+        ["{b, d}", "{a, d}", "{a, b, d}"],
+        ["{a, c}", "{c}", "{a, c}"],
+        ["{c}", "{b, c}", "{b, c}"],
+    ]
+    assert not m.is_numeric
+
+
+def test_incident_edges_table_of_undirected_graph_has_equal_columns():
+    m = make_graph("ABC", "A-B", "B-C").incident_edges_matrix()
+    assert all(len(set(row)) == 1 for row in m.data)
+    assert m.row("C") == ["{h2}"] * 3
+    assert m.row("B") == ["{h1, h2}"] * 3
+
+
+def test_incident_edges_table_of_isolated_node():
+    assert make_graph("AB", "A>A").incident_edges_matrix().row("B") == ["∅"] * 3
+
+
+# Distance matrix
+
+def test_distance_matrix_takes_the_shortest_path(graph_from_text):
+    # A -> C directly is 9, over B only 6. Nothing leads back to A.
+    graph = graph_from_text("u A; u B; u C; h A > B 2; h B > C 4; h A > C 9;")
+    assert graph.distance_matrix().data == [
+        [0, 2, 6],
+        [INF, 0, 4],
+        [INF, INF, 0],
+    ]
+
+
+def test_distance_matrix_without_weights_counts_edges():
+    graph = make_graph("ABCD", "A-B", "B-C", "C>A")
+    assert graph.distance_matrix().data == [
+        [0, 1, 2, INF],
+        [1, 0, 1, INF],
+        [1, 1, 0, INF],
+        [INF, INF, INF, 0],
+    ]
+
+
+def test_distance_matrix_keeps_decimals(graph_from_text):
+    graph = graph_from_text("u A; u B; u C; h A - B 1.5; h B - C 2;")
+    assert graph.distance_matrix()["A", "C"] == Decimal("3.5")
+
+
+# Predecessor matrix
+
+def test_predecessor_matrix():
+    graph = make_graph("ABCD", "A>B", "A>C", "B>D", "C>D", "D>A")
+    assert graph.predecessor_matrix().data == [
+        ["-", "A", "A", "-"],
+        ["-", "-", "-", "B"],
+        ["-", "-", "-", "C"],
+        ["D", "-", "-", "-"],
+    ]
+
+
+def test_predecessor_matrix_undirected_edge_goes_both_ways():
+    assert make_graph("AB", "A-B").predecessor_matrix().data == [["-", "A"], ["B", "-"]]
 
 
 # Reachability matrix
@@ -191,8 +291,10 @@ def test_reachability_matrix(nodes, edges, expected):
 
 def test_empty_graph_matrices():
     graph = make_graph("")
-    for name in ("adjacency", "incidence", "length", "reachability"):
+    for name in ("adjacency", "signed", "incidence", "distance", "predecessor", "reachability"):
         assert graph.matrix(name) == Matrix([], [], [])
+    assert graph.incident_edges_matrix() == Matrix([], ["IN", "OUT", "incidence"], [])
+    assert not graph.has_matrix("length")
 
 
 # CLI
@@ -202,6 +304,7 @@ def run(tmp_path, monkeypatch, capsys):
     """run("--matrix", "adjacency"): the matrix part of the output for a small weighted graph."""
     path = tmp_path / "input.txt"
     path.write_text("u A; u B; u C; h A > B 2; h B > C 4; h A > C 9;", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)  # the markdown goes to out.md in the working directory
 
     def call(*args: str) -> str:
         monkeypatch.setattr(sys, "argv", ["prog", str(path), *args])
@@ -231,7 +334,8 @@ def test_cli_power(run):
 
 def test_cli_stat_of_row_and_column(run):
     out = run("--matrix", "length", "--row", "A", "--col", "C", "--stat", "avg")
-    assert out.endswith("A | 9\navg(row A) = 5.5\navg(col C) = 6.5\n")
+    # The diagonal 0 counts, ∞ doesn't.
+    assert out.endswith("A | 9\navg(row A) = 3.6667\navg(col C) = 4.3333\n")
 
 
 @pytest.mark.parametrize(
@@ -253,8 +357,36 @@ def test_cli_rejects_incomplete_options(run, args):
         ["--matrix", "incidence", "--power", "2"],
         ["--matrix", "adjacency", "--row", "X"],
         ["--matrix", "incidence", "--col", "A"],
+        # Text cells: no powers, no statistics.
+        ["--matrix", "signed", "--power", "2"],
+        ["--matrix", "predecessor", "--row", "A", "--stat", "sum"],
     ],
 )
 def test_cli_rejects_bad_matrix_requests(run, args):
     with pytest.raises(SystemExit, match="error:"):
         run(*args)
+
+
+def test_cli_rejects_length_matrix_without_weights(tmp_path, monkeypatch):
+    path = tmp_path / "input.txt"
+    path.write_text("u A; u B; h A > B;", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["prog", str(path), "--matrix", "length"])
+    with pytest.raises(SystemExit, match="needs a graph with edge weights"):
+        main()
+
+
+def test_cli_prints_a_text_matrix(run):
+    assert run("--matrix", "predecessor", "--row", "A") == (
+        "  | A | B | C\n"
+        "--+---+---+--\n"
+        "A | - | A | A\n"
+    )
+
+
+def test_cli_writes_out_md_with_every_matrix_and_the_asked_power(run, tmp_path):
+    run("--matrix", "adjacency", "--power", "4")
+    text = (tmp_path / "out.md").read_text(encoding="utf-8")
+    for heading in ("adjacency (", "signed (", "incidence (", "incident_edges (", "length (",
+                    "distance (", "predecessor (", "reachability ("):
+        assert f"### {heading}" in text
+    assert [k for k in range(1, 6) if f"### adjacency, power {k} " in text] == [2, 3, 4]

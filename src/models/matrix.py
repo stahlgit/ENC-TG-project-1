@@ -6,6 +6,8 @@ from decimal import Decimal
 from typing import Union
 
 Number = Union[int, Decimal]
+# A cell holds a number, or text in the matrices that aren't numeric: signs, node names, edge sets.
+Cell = Union[Number, str]
 
 # ∞ is a Decimal, not math.inf: a float can't be added to a Decimal weight.
 INF = Decimal("Infinity")
@@ -15,10 +17,10 @@ INF = Decimal("Infinity")
 class Matrix:
     rows: list[str]
     cols: list[str]
-    data: list[list[Number]]
+    data: list[list[Cell]]
 
     @classmethod
-    def filled(cls, rows: Iterable[str], cols: Iterable[str], value: Number = 0) -> Matrix:
+    def filled(cls, rows: Iterable[str], cols: Iterable[str], value: Cell = 0) -> Matrix:
         rows, cols = list(rows), list(cols)
         return cls(rows, cols, [[value] * len(cols) for _ in rows])
 
@@ -29,21 +31,26 @@ class Matrix:
             matrix[label, label] = 1
         return matrix
 
-    def __getitem__(self, key: tuple[str, str]) -> Number:
+    def __getitem__(self, key: tuple[str, str]) -> Cell:
         """matrix["A", "B"]: the entry in row A and column B."""
         row, col = key
         return self.data[self.rows.index(row)][self.cols.index(col)]
 
-    def __setitem__(self, key: tuple[str, str], value: Number) -> None:
+    def __setitem__(self, key: tuple[str, str], value: Cell) -> None:
         row, col = key
         self.data[self.rows.index(row)][self.cols.index(col)] = value
 
-    def row(self, label) -> list[Number]:
+    def row(self, label) -> list[Cell]:
         return self.data[self.rows.index(label)]
 
-    def col(self, label) -> list[Number]:
+    def col(self, label) -> list[Cell]:
         j = self.cols.index(label)
         return [r[j] for r in self.data]
+
+    @property
+    def is_numeric(self) -> bool:
+        """True when every cell is a number, so +, @, ** and the statistics work."""
+        return all(not isinstance(v, str) for row in self.data for v in row)
 
     def sub(self, rows: list[str], cols: list[str]) -> Matrix:
         """The part of the matrix in the given rows and columns."""
@@ -86,8 +93,8 @@ class Matrix:
         return "\n".join(lines) + "\n"
 
 
-def fmt(value: Number | float | None) -> str:
-    """'∞' for ∞, at most 4 decimal places for a float (an average), the value itself otherwise."""
+def fmt(value: Cell | float | None) -> str:
+    """'∞' for ∞, at most 4 decimal places for a float (an average), the value itself otherwise (text too)."""
     if value is None:
         return "-"
     if value == INF:

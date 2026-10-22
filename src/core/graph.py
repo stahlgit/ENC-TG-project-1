@@ -47,10 +47,17 @@ _CHARACTERISTICS = [
 # Matrices in the order of the lecture: (English name, Czech name). Graph.<name>_matrix() builds each one.
 MATRICES = [
     ("adjacency", "matice sousednosti"),
+    ("signed", "znaménková matice"),
     ("incidence", "matice incidence"),
+    ("incident_edges", "tabulka incidentních hran"),
     ("length", "matice délek"),
+    ("distance", "matice vzdáleností"),
+    ("predecessor", "matice předchůdců"),
     ("reachability", "matice dosažitelnosti"),
 ]
+
+# Powers of the adjacency matrix in the markdown output: A² and A³.
+POWERS = (2, 3)
 
 
 class Graph:
@@ -262,24 +269,89 @@ class Graph:
                 matrix[edge.target, edge.source] += 1
         return matrix
 
+    def signed_matrix(self) -> Matrix: # znaménková matice
+        """Undirected graph: 1 when the nodes are adjacent, 0 otherwise.
+
+        Directed (or mixed) graph: Z[i][j] = "+" for an edge i -> j, "-" for an edge j -> i,
+        "±" for edges both ways, 0 for none. An undirected edge goes both ways, so does a loop.
+        """
+        adjacency = self.adjacency_matrix()
+        if not self.is_directed:
+            return Matrix(adjacency.rows, adjacency.cols, [[int(v > 0) for v in row] for row in adjacency.data])
+        signs = {(True, True): "±", (True, False): "+", (False, True): "-", (False, False): 0}
+        matrix = Matrix.filled(self.nodes, self.nodes)
+        for i in self.nodes:
+            for j in self.nodes:
+                matrix[i, j] = signs[adjacency[i, j] > 0, adjacency[j, i] > 0]
+        return matrix
+
     def incidence_matrix(self) -> Matrix: # matice incidence
         """I[u][h]: a directed edge has 1 at its start and -1 at its end, an undirected one 1 at both ends.
 
-        Both ends are added, so a directed loop gets 0 and an undirected loop 2.
+        A loop gets 2, directed or not (as in the lecture).
         """
         matrix = Matrix.filled(self.nodes, self.edge_names)
         for name, edge in zip(self.edge_names, self.edges):
-            matrix[edge.source, name] += 1
-            matrix[edge.target, name] += -1 if edge.directed else 1
+            if edge.source == edge.target:
+                matrix[edge.source, name] = 2
+            else:
+                matrix[edge.source, name] = 1
+                matrix[edge.target, name] = -1 if edge.directed else 1
         return matrix
 
-    def length_matrix(self) -> Matrix: # matice délek
-        """D[i][j] = weight of the edge from i to j, ∞ when there is none (the diagonal too, unless there is a loop).
+    def incident_edges_matrix(self) -> Matrix: # tabulka incidentních hran
+        """For every node: IN = incoming edges H⁻, OUT = outgoing edges H⁺, incidence = IN ∪ OUT.
 
-        Of parallel edges the shortest counts. An edge without a weight has length 1.
+        An undirected edge is in both IN and OUT, so for an undirected graph all three columns are the same.
         """
-        matrix = Matrix.filled(self.nodes, self.nodes, INF)
+        data = [[self._edge_set(node.in_edges), self._edge_set(node.out_edges),
+                 self._edge_set(node.in_edges + node.out_edges)] for node in self.nodes.values()]
+        return Matrix(list(self.nodes), ["IN", "OUT", "incidence"], data)
+
+    def length_matrix(self) -> Matrix: # matice délek
+        """D[i][j] = weight of the edge from i to j, ∞ when there is none. The diagonal is 0, loops don't count.
+
+        Only for a graph with edge weights. Of parallel edges the shortest counts, an edge without a weight has length 1.
+        """
+        if not self.has_matrix("length"):
+            raise ValueError("the length matrix needs a graph with edge weights")
+        return self._lengths()
+
+    def distance_matrix(self) -> Matrix: # matice vzdáleností
+        """D[i][j] = length of the shortest path from i to j, ∞ when j can't be reached. The diagonal is 0.
+
+        Floyd–Warshall over the length matrix: for every node k, try going i -> k -> j.
+        Works without weights too, then every edge has length 1 and it counts the edges.
+        """
+        matrix = self._lengths()
+        d = matrix.data
+        n = len(d)
+        for k in range(n):
+            for i in range(n):
+                for j in range(n):
+                    d[i][j] = min(d[i][j], d[i][k] + d[k][j])
+        return matrix
+
+    def predecessor_matrix(self) -> Matrix: # matice předchůdců
+        """P[i][j] = i when an edge leads from i to j (i is j's predecessor), "-" otherwise.
+
+        An undirected edge goes both ways.
+        """
+        matrix = Matrix.filled(self.nodes, self.nodes, "-")
         for edge in self.edges:
+            matrix[edge.source, edge.target] = edge.source
+            if not edge.directed:
+                matrix[edge.target, edge.source] = edge.target
+        return matrix
+
+    def _lengths(self) -> Matrix:
+        """The length matrix without the check for edge weights."""
+        matrix = Matrix.filled(self.nodes, self.nodes, INF)
+        for name in self.nodes:
+            matrix[name, name] = 0
+        for edge in self.edges:
+            if edge.source == edge.target:
+                continue
             length = 1 if edge.weight is None else edge.weight
             pairs = [(edge.source, edge.target)]
             if not edge.directed:
@@ -300,6 +372,12 @@ class Graph:
             total = total + power
         total.data = [[int(v > 0) for v in row] for row in total.data]
         return total
+
+    def has_matrix(self, name: str) -> bool:
+        """False when the matrix makes no sense for this graph: the length matrix needs edge weights."""
+        if name == "length":
+            return any(edge.weight is not None for edge in self.edges)
+        return True
 
     def matrix(self, name: str) -> Matrix:
         """The matrix by its English name from MATRICES, e.g. "adjacency"."""
@@ -357,9 +435,7 @@ class Graph:
                 # Sets are unordered, list the nodes in declaration order.
                 value = self._set(n for n in self.nodes if n in value)
             elif isinstance(value, list):
-                # Edges in file order, each once. Compared by identity, parallel edges are equal.
-                ids = {id(edge) for edge in value}
-                value = self._set(n for edge, n in zip(self.edges, self.edge_names) if id(edge) in ids)
+                value = self._edge_set(value)
             rows.append((f"{symbol}({name}) = {value}", cz))
         return rows
 
@@ -369,20 +445,30 @@ class Graph:
         width = max(len(formula) for formula, _ in rows)
         return "\n".join(f"{formula:<{width}}  {cz}" for formula, cz in rows) + "\n"
 
-    def output(self, path: Path, name: str, start: str | None = None):
+    def output(self, path: Path, name: str, start: str | None = None, powers: Iterable[int] = POWERS):
         path.parent.mkdir(parents=True, exist_ok=True)
         text = self.to_mermaid(str(name)) + "\n" + self.to_markdown_table(start)
         if self.is_directed:
             text += f"\n### symmetrization (symetrizace)\n\n```\n{self.symmetrization().formal_notation('sym(G)')}```\n"
-        path.write_text(text + self.to_markdown_matrices(), encoding="utf-8")
+        path.write_text(text + self.to_markdown_matrices(powers), encoding="utf-8")
 
     def to_markdown_table(self, start: str | None = None) -> str:
         lines = ["| Property | Vlastnost | Value |", "| --- | --- | --- |"]
         lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties() + self.lists(start)]
         return "\n".join(lines) + "\n"
 
-    def to_markdown_matrices(self) -> str:
-        return "".join(f"\n### {en} ({cz})\n\n{self.matrix(en).to_markdown()}" for en, cz in MATRICES)
+    def to_markdown_matrices(self, powers: Iterable[int] = POWERS) -> str:
+        """Every matrix that makes sense for the graph, the powers of the adjacency matrix right after it."""
+        parts = []
+        for en, cz in MATRICES:
+            if not self.has_matrix(en):
+                continue
+            matrix = self.matrix(en)
+            parts.append(f"\n### {en} ({cz})\n\n{matrix.to_markdown()}")
+            if en == "adjacency":
+                parts += [f"\n### adjacency, power {k} ({cz}, mocnina {k})\n\n{(matrix ** k).to_markdown()}"
+                          for k in powers]
+        return "".join(parts)
 
     def to_mermaid(self, title: str) -> str:
         # Node names are arbitrary strings, so they get safe generated ids
@@ -586,6 +672,11 @@ class Graph:
                 text += f" ({value.orientation_strength.value})"
             return text
         return "yes" if value else "no"
+
+    def _edge_set(self, edges: Iterable[Edge]) -> str:
+        """'{h1, h3}': the edges by name in file order, each once. Compared by identity, parallel edges are equal."""
+        ids = {id(edge) for edge in edges}
+        return self._set(n for edge, n in zip(self.edges, self.edge_names) if id(edge) in ids)
 
     @staticmethod
     def _set(names: Iterable[str]) -> str:
