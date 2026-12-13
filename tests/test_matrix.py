@@ -70,6 +70,11 @@ def test_to_markdown():
     assert m.to_markdown() == "| | x | y |\n| --- | --- | --- |\n| A | 1 | ∞ |\n"
 
 
+def test_to_csv_quotes_cells_with_commas():
+    m = Matrix(["A", "B"], ["x", "y"], [[1, INF], ["{h1, h2}", Decimal("2.5")]])
+    assert m.to_csv() == ',x,y\nA,1,∞\nB,"{h1, h2}",2.5\n'
+
+
 # Statistics
 
 @pytest.mark.parametrize(
@@ -289,6 +294,15 @@ def test_reachability_matrix(nodes, edges, expected):
     assert make_graph(nodes, *edges).reachability_matrix().data == expected
 
 
+def test_reachability_matrix_is_the_sign_of_the_power_sum():
+    graph = make_graph("ABCDEF", "A>B", "B-C", "C>D", "D>B", "E>E", "F-A")
+    a = graph.adjacency_matrix()
+    total = a ** 0
+    for k in range(1, len(graph.nodes)):
+        total = total + a ** k
+    assert graph.reachability_matrix().data == [[int(v > 0) for v in row] for row in total.data]
+
+
 def test_empty_graph_matrices():
     graph = make_graph("")
     for name in ("adjacency", "signed", "incidence", "distance", "predecessor", "reachability"):
@@ -307,7 +321,7 @@ def run(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)  # the markdown goes to out.md in the working directory
 
     def call(*args: str) -> str:
-        monkeypatch.setattr(sys, "argv", ["prog", str(path), *args])
+        monkeypatch.setattr(sys, "argv", ["prog", "-i", str(path), *args])
         main()
         out = capsys.readouterr().out
         return out[out.index(" matrix ("):].split("\n", 1)[1]
@@ -370,7 +384,7 @@ def test_cli_rejects_bad_matrix_requests(run, args):
 def test_cli_rejects_length_matrix_without_weights(tmp_path, monkeypatch):
     path = tmp_path / "input.txt"
     path.write_text("u A; u B; h A > B;", encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["prog", str(path), "--matrix", "length"])
+    monkeypatch.setattr(sys, "argv", ["prog", "-i", str(path), "--matrix", "length"])
     with pytest.raises(SystemExit, match="needs a graph with edge weights"):
         main()
 
@@ -390,3 +404,16 @@ def test_cli_writes_out_md_with_every_matrix_and_the_asked_power(run, tmp_path):
                     "distance (", "predecessor (", "reachability ("):
         assert f"### {heading}" in text
     assert [k for k in range(1, 6) if f"### adjacency, power {k} " in text] == [2, 3, 4]
+
+
+def test_cli_writes_every_matrix_to_csv(run, tmp_path):
+    run("--matrix", "adjacency", "--power", "4", "--csv", "csv")
+    names = sorted(path.stem for path in (tmp_path / "csv").iterdir())
+    assert names == sorted(["adjacency", "adjacency_power_2", "adjacency_power_3", "adjacency_power_4", "signed",
+                            "incidence", "incident_edges", "length", "distance", "predecessor", "reachability"])
+    assert (tmp_path / "csv" / "length.csv").read_text(encoding="utf-8") == ",A,B,C\nA,0,2,9\nB,∞,0,4\nC,∞,∞,0\n"
+
+
+def test_cli_writes_no_csv_without_the_option(run, tmp_path):
+    run("--matrix", "adjacency")
+    assert not (tmp_path / "csv").exists()

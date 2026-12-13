@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from functools import cached_property
-from itertools import combinations
 from pathlib import Path
 
 from .grammar import PLACEHOLDER
@@ -22,7 +20,6 @@ _PROPERTIES = [
     ("is_continuous", "continuous", "souvislý"),
     ("is_plain", "plain", "prostý"),
     ("is_simple", "simple", "jednoduchý"),
-    ("is_planar", "planar", "rovinný"),
     ("is_finite", "finite", "konečný"),
     ("is_complete", "complete", "úplný"),
     ("is_regular", "regular", "regulární"),
@@ -126,14 +123,6 @@ class Graph:
     def is_simple(self) -> bool: # jednoduchý
         return self.is_plain and not self.loops
 
-    @cached_property
-    def is_planar(self) -> bool: # rovinný
-        # Kuratowski: planar iff it contains no subdivision of K5 or K3,3.
-        # Direction, loops and parallel edges don't affect planarity, so check the simple undirected skeleton.
-        adj = self._skeleton()
-        self._reduce(adj)
-        return not any(self._has_kuratowski(component) for component in self._components(adj))
-    
     @cached_property
     def is_finite(self)->bool: # konečný
         return True # Sinec we always have finite nodes and edges in file :D
@@ -363,15 +352,14 @@ class Graph:
     def reachability_matrix(self) -> Matrix: # matice dosažitelnosti
         """R[i][j] = 1 when a walk leads from i to j, else 0: the non-zero entries of A⁰ + A¹ + … + Aⁿ⁻¹.
 
-        A⁰ is the identity, so every node reaches itself.
+        A⁰ is the identity, so every node reaches itself. Computed by a DFS from every node instead of
+        the powers: the same result, but the powers take n matrix multiplications, too slow for a big graph.
         """
-        a = self.adjacency_matrix()
-        power = total = a ** 0
-        for _ in range(len(self.nodes) - 1):
-            power = power @ a
-            total = total + power
-        total.data = [[int(v > 0) for v in row] for row in total.data]
-        return total
+        matrix = Matrix.filled(self.nodes, self.nodes)
+        for start in self.nodes:
+            for name in self._reachable(start, lambda n: n.out_edges):
+                matrix[start, name] = 1
+        return matrix
 
     def has_matrix(self, name: str) -> bool:
         """False when the matrix makes no sense for this graph: the length matrix needs edge weights."""
@@ -457,18 +445,30 @@ class Graph:
         lines += [f"| {en} | {cz} | {value} |" for en, cz, value in self.properties() + self.lists(start)]
         return "\n".join(lines) + "\n"
 
-    def to_markdown_matrices(self, powers: Iterable[int] = POWERS) -> str:
-        """Every matrix that makes sense for the graph, the powers of the adjacency matrix right after it."""
-        parts = []
+    def output_matrices(self, powers: Iterable[int] = POWERS) -> Iterator[tuple[str, str, Matrix]]:
+        """(file name, title, matrix) of every matrix that makes sense for the graph,
+        the powers of the adjacency matrix right after it."""
         for en, cz in MATRICES:
             if not self.has_matrix(en):
                 continue
             matrix = self.matrix(en)
-            parts.append(f"\n### {en} ({cz})\n\n{matrix.to_markdown()}")
+            yield en, f"{en} ({cz})", matrix
             if en == "adjacency":
-                parts += [f"\n### adjacency, power {k} ({cz}, mocnina {k})\n\n{(matrix ** k).to_markdown()}"
-                          for k in powers]
-        return "".join(parts)
+                for k in powers:
+                    yield f"adjacency_power_{k}", f"adjacency, power {k} ({cz}, mocnina {k})", matrix ** k
+
+    def to_markdown_matrices(self, powers: Iterable[int] = POWERS) -> str:
+        return "".join(f"\n### {title}\n\n{matrix.to_markdown()}" for _, title, matrix in self.output_matrices(powers))
+
+    def output_csv(self, directory: Path, powers: Iterable[int] = POWERS) -> list[Path]:
+        """Every matrix of the markdown as its own <directory>/<name>.csv, for big graphs in a spreadsheet."""
+        directory.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for name, _, matrix in self.output_matrices(powers):
+            path = directory / f"{name}.csv"
+            path.write_text(matrix.to_csv(), encoding="utf-8")
+            paths.append(path)
+        return paths
 
     def to_mermaid(self, title: str) -> str:
         # Node names are arbitrary strings, so they get safe generated ids
@@ -513,117 +513,6 @@ class Graph:
                     seen.add(other)
                     stack.append(other)
         return seen
-
-    @staticmethod
-    def _reduce(adj: dict[str, set[str]]) -> None:
-        """Drop nodes of degree <= 1 and smooth out nodes of degree 2, in place.
-
-        Kuratowski subgraphs only branch at nodes of degree >= 3, so neither step changes planarity.
-        """
-        queue = list(adj)
-        while queue:
-            v = queue.pop()
-            if v not in adj or len(adj[v]) > 2:
-                continue
-            neighbours = adj.pop(v)
-            for u in neighbours:
-                adj[u].discard(v)
-                queue.append(u)
-            if len(neighbours) == 2:
-                # Replace the path u - v - w with the edge u - w (a no-op if it already exists).
-                u, w = neighbours
-                adj[u].add(w)
-                adj[w].add(u)
-
-    @staticmethod
-    def _components(adj: dict[str, set[str]]) -> list[dict[str, set[str]]]:
-        """Split an undirected adjacency map into its connected components."""
-        components = []
-        seen: set[str] = set()
-        for start in adj:
-            if start in seen:
-                continue
-            seen.add(start)
-            stack, members = [start], {start}
-            while stack:
-                for other in adj[stack.pop()]:
-                    if other not in seen:
-                        seen.add(other)
-                        members.add(other)
-                        stack.append(other)
-            components.append({v: adj[v] for v in members})
-        return components
-
-    @staticmethod
-    def _has_kuratowski(adj: dict[str, set[str]]) -> bool:
-        """True if the simple connected graph contains a subdivision of K5 or K3,3."""
-        n = len(adj)
-        if n < 5:
-            return False
-        # Euler's formula: a planar simple graph has at most 3n - 6 edges.
-        if sum(map(len, adj.values())) // 2 > 3 * n - 6:
-            return True
-
-        # K5: five branch nodes of degree >= 4, every pair joined by a path.
-        candidates = [v for v in adj if len(adj[v]) >= 4]
-        for branch in combinations(candidates, 5):
-            if Graph._joins(adj, branch, combinations(branch, 2)):
-                return True
-
-        # K3,3: six branch nodes split into two sides, every cross pair joined by a path.
-        for branch in combinations(adj, 6):
-            first, rest = branch[0], branch[1:]
-            for pair in combinations(rest, 2):
-                side_a = (first, *pair)
-                side_b = [v for v in rest if v not in pair]
-                if Graph._joins(adj, branch, [(a, b) for a in side_a for b in side_b]):
-                    return True
-        return False
-
-    @staticmethod
-    def _joins(adj: dict[str, set[str]], branch: Iterable[str], pairs: Iterable[tuple[str, str]]) -> bool:
-        """True if every pair can be joined by a path avoiding the other branch nodes, no two paths sharing a node."""
-        # A direct edge is always the best path: it has no inner node and no other path can use it.
-        return Graph._route(adj, [(a, b) for a, b in pairs if b not in adj[a]], set(branch))
-
-    @staticmethod
-    def _route(adj: dict[str, set[str]], pairs: list[tuple[str, str]], used: set[str]) -> bool:
-        """Backtracking: join every pair with a path, no two paths sharing an inner node.
-
-        used holds the branch nodes and the inner nodes of the paths routed so far.
-        """
-        if not pairs:
-            return True
-        # Each path leaving a branch node needs its own free neighbour, give up once one runs short.
-        needed = Counter(v for pair in pairs for v in pair)
-        if any(sum(u not in used for u in adj[v]) < count for v, count in needed.items()):
-            return False
-        (a, b), rest = pairs[0], pairs[1:]
-        # The generator keeps the current path's inner nodes in used while the rest is routed.
-        return any(Graph._route(adj, rest, used) for _ in Graph._paths(adj, [a], b, used))
-
-    @staticmethod
-    def _paths(adj: dict[str, set[str]], path: list[str], target: str, used: set[str]) -> Iterator[None]:
-        """Yield once per chordless extension of path to target whose new inner nodes are not in used.
-
-        A path with a chord can be shortcut to one with fewer inner nodes, which is never worse,
-        so only chordless paths are tried. While a path is yielded its inner nodes are in used.
-        """
-        current = path[-1]
-        if target in adj[current]:
-            # Going anywhere else would leave current - target as a chord.
-            yield
-            return
-        for other in adj[current]:
-            if other in used or any(other in adj[p] for p in path[:-1]):
-                continue
-            used.add(other)
-            path.append(other)
-            yield from Graph._paths(adj, path, target, used)
-            path.pop()
-            used.discard(other)
-
-
 
     def _build_tree(self) -> None:
         """Binary tree input: the nodes are in heap order, the children of slot i are slots 2i + 1 and 2i + 2.

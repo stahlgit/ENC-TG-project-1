@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -20,7 +22,9 @@ class Matrix:
     data: list[list[Cell]]
 
     @classmethod
-    def filled(cls, rows: Iterable[str], cols: Iterable[str], value: Cell = 0) -> Matrix:
+    def filled(
+        cls, rows: Iterable[str], cols: Iterable[str], value: Cell = 0
+    ) -> Matrix:
         rows, cols = list(rows), list(cols)
         return cls(rows, cols, [[value] * len(cols) for _ in rows])
 
@@ -58,15 +62,27 @@ class Matrix:
 
     def __add__(self, other: Matrix) -> Matrix:
         if (self.rows, self.cols) != (other.rows, other.cols):
-            raise ValueError("only matrices with the same rows and columns can be added")
-        data = [[a + b for a, b in zip(r1, r2)] for r1, r2 in zip(self.data, other.data)]
+            raise ValueError(
+                "only matrices with the same rows and columns can be added"
+            )
+        data = [
+            [a + b for a, b in zip(r1, r2)] for r1, r2 in zip(self.data, other.data)
+        ]
         return Matrix(self.rows, self.cols, data)
 
     def __matmul__(self, other: Matrix) -> Matrix:
         if self.cols != other.rows:
-            raise ValueError("the columns of the first matrix must be the rows of the second")
+            raise ValueError(
+                "the columns of the first matrix must be the rows of the second"
+            )
         inner = range(len(other.rows))
-        data = [[sum(row[k] * other.data[k][j] for k in inner) for j in range(len(other.cols))] for row in self.data]
+        data = [
+            [
+                sum(row[k] * other.data[k][j] for k in inner)
+                for j in range(len(other.cols))
+            ]
+            for row in self.data
+        ]
         return Matrix(self.rows, other.cols, data)
 
     def __pow__(self, k: int) -> Matrix:
@@ -80,17 +96,40 @@ class Matrix:
 
     def __str__(self) -> str:
         """Aligned table with the column labels on top and the row labels on the left."""
-        cells = [["", *self.cols]] + [[label, *map(fmt, row)] for label, row in zip(self.rows, self.data)]
+        cells = [["", *self.cols]] + [
+            [label, *map(fmt, row)] for label, row in zip(self.rows, self.data)
+        ]
         widths = [max(len(row[i]) for row in cells) for i in range(len(cells[0]))]
-        lines = [" | ".join([row[0].ljust(widths[0])] + [c.rjust(w) for c, w in zip(row[1:], widths[1:])])
-                 for row in cells]
+        lines = [
+            " | ".join(
+                [row[0].ljust(widths[0])]
+                + [c.rjust(w) for c, w in zip(row[1:], widths[1:])]
+            )
+            for row in cells
+        ]
         lines.insert(1, "-+-".join("-" * w for w in widths))
         return "\n".join(lines) + "\n"
 
     def to_markdown(self) -> str:
-        lines = ["| | " + " | ".join(self.cols) + " |", "| --- " * (len(self.cols) + 1) + "|"]
-        lines += [f"| {label} | " + " | ".join(map(fmt, row)) + " |" for label, row in zip(self.rows, self.data)]
+        lines = [
+            "| | " + " | ".join(self.cols) + " |",
+            "| --- " * (len(self.cols) + 1) + "|",
+        ]
+        lines += [
+            f"| {label} | " + " | ".join(map(fmt, row)) + " |"
+            for label, row in zip(self.rows, self.data)
+        ]
         return "\n".join(lines) + "\n"
+
+    def to_csv(self) -> str:
+        """Comma-separated, labels in the first row and column. The csv module quotes cells with commas (edge sets)."""
+        out = io.StringIO()
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(["", *self.cols])
+        writer.writerows(
+            [label, *map(fmt, row)] for label, row in zip(self.rows, self.data)
+        )
+        return out.getvalue()
 
 
 def fmt(value: Cell | float | None) -> str:
@@ -105,6 +144,7 @@ def fmt(value: Cell | float | None) -> str:
 
 
 # Row and column statistics. ∞ means "no edge" in a length matrix, so every statistic skips it.
+
 
 def finite(values: Iterable[Number]) -> list[Number]:
     return [v for v in values if v != INF]

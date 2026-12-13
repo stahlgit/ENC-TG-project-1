@@ -1,4 +1,3 @@
-
 import sys
 
 from .core.grammar import parse
@@ -15,7 +14,11 @@ def main() -> None:
         sys.exit(1)  # parse() already printed the error
 
     graph = Graph(tree)
-    unknown = [name for name in [*args.nodes, args.start] if name is not None and name not in graph.nodes]
+    unknown = [
+        name
+        for name in [*args.nodes, args.start]
+        if name is not None and name not in graph.nodes
+    ]
     if unknown:
         sys.exit(f"error: unknown node {', '.join(unknown)}")
 
@@ -34,11 +37,13 @@ def main() -> None:
     if args.matrix is not None:
         print()
         print_matrix(graph, args)
-    # The markdown always has A² and A³, --matrix adjacency --power K adds Aᴷ.
+    # The markdown (and --csv) always has A² and A³, --matrix adjacency --power K adds Aᴷ.
     powers = set(POWERS)
     if args.matrix == "adjacency" and args.power is not None:
         powers.add(args.power)
-    graph.output(args.mermaid, args.input, start, sorted(powers))
+    graph.output(args.output, args.input, start, sorted(powers))
+    if args.csv is not None:
+        graph.output_csv(args.csv, sorted(powers))
 
 
 def print_matrix(graph: Graph, args) -> None:
@@ -48,13 +53,18 @@ def print_matrix(graph: Graph, args) -> None:
     matrix = graph.matrix(args.matrix)
     title = f"{args.matrix} matrix ({dict(MATRICES)[args.matrix]})"
     if (args.power is not None or args.stat) and not matrix.is_numeric:
-        sys.exit(f"error: the {args.matrix} matrix doesn't hold numbers, --power and --stat need numbers")
+        sys.exit(
+            f"error: the {args.matrix} matrix doesn't hold numbers, --power and --stat need numbers"
+        )
     if args.power is not None:
         if matrix.rows != matrix.cols:
             sys.exit(f"error: the {args.matrix} matrix is not square, it has no powers")
-        matrix = matrix ** args.power
+        matrix = matrix**args.power
         title += f", power {args.power}"
-    for flag, wanted, labels in (("row", args.rows, matrix.rows), ("col", args.cols, matrix.cols)):
+    for flag, wanted, labels in (
+        ("row", args.rows, matrix.rows),
+        ("col", args.cols, matrix.cols),
+    ):
         unknown = [label for label in wanted if label not in labels]
         if unknown:
             sys.exit(f"error: unknown {flag} {', '.join(unknown)}")
